@@ -3,6 +3,8 @@
 #include <ncurses.h>
 #include <string>
 #include <fstream>
+#include <cstdlib>
+#include <ctime>
 
 using namespace std;
 
@@ -329,6 +331,7 @@ int pause() {
     }
 }
 
+
 int runGame() {
     int max_y, max_x;
     getmaxyx(stdscr, max_y, max_x);
@@ -345,8 +348,25 @@ int runGame() {
     int duck_frame = 0;
     const int duck_duration = 8;
 
-    int obstacle_x = max_x - 10;
-    int obstacle_type = 0;
+    // Struktur untuk menyimpan rintangan
+    struct Obstacle {
+        int x;
+        int type;
+        bool aktif;
+    };
+
+    // Maksimal rintangan yang bisa aktif bersamaan
+    const int MAX_OBSTACLE = 10;
+    Obstacle obstacles[MAX_OBSTACLE];
+
+    // Menonaktifkan semua rintangan saat game dimulai
+    for (int i = 0; i < MAX_OBSTACLE; i++) {
+        obstacles[i].aktif = false;
+    }
+
+    // Timer kemunculan rintangan pertama
+    int spawn_timer = 20 + rand() % 26;
+
     int score = 0;
     bool game_over = false;
     int frame = 0;
@@ -355,22 +375,26 @@ int runGame() {
 
     while (!game_over) {
         int ch = getch();
+
+        // Kontrol pemain
         if (ch == ' ' || ch == 'w' || ch == 'W' || ch == KEY_UP) {
             if (!is_jumping && !is_ducking) {
                 velocity_y = -2.2;
                 is_jumping = true;
             }
-        } else if (ch == 's' || ch == 'S' || ch == KEY_DOWN) {
+        }
+        else if (ch == 's' || ch == 'S' || ch == KEY_DOWN) {
             if (!is_jumping && !is_ducking) {
                 is_ducking = true;
                 duck_frame = 0;
             }
-        } else if (ch == 'q' || ch == 'Q') {
+        }
+        else if (ch == 'q' || ch == 'Q') {
             nodelay(stdscr, FALSE);
             clear();
-            attron(COLOR_PAIR(2));
             return score;
-        } else if (ch == 'p' || ch == 'P') {
+        }
+        else if (ch == 'p' || ch == 'P') {
             int hasil = pause();
 
             if (hasil == 1) {
@@ -380,12 +404,14 @@ int runGame() {
 
             clear();
             nodelay(stdscr, TRUE);
-        } else if (ch != ERR) {
+        }
+        else if (ch != ERR) {
             if (!is_jumping) {
                 is_ducking = false;
             }
         }
 
+        // Animasi menunduk
         if (is_ducking) {
             duck_frame++;
 
@@ -395,9 +421,11 @@ int runGame() {
             }
         }
 
+        // Pergerakan melompat
         if (is_jumping) {
             stickman_y += velocity_y;
             velocity_y += gravity;
+
             if (stickman_y >= ground_y - 1) {
                 stickman_y = ground_y - 1;
                 is_jumping = false;
@@ -405,82 +433,169 @@ int runGame() {
             }
         }
 
-        obstacle_x--;
-        if (obstacle_x < 2) {
-            obstacle_x = max_x - 10;
-            obstacle_type = (frame / 10) % 2;
-            score += 10;
-        }
+        // Menggerakkan semua rintangan yang aktif
+        for (int i = 0; i < MAX_OBSTACLE; i++) {
+            if (obstacles[i].aktif) {
+                obstacles[i].x--;
 
-        int current_sy = (int)stickman_y;
-        if (obstacle_x >= stickman_x && obstacle_x <= stickman_x + 2) {
-            if (obstacle_type == 0 && current_sy >= ground_y - 2) {
-                game_over = true;
-            } else if (obstacle_type == 1 && !is_ducking) {
-                game_over = true;
+                // Jika rintangan keluar layar
+                if (obstacles[i].x < -5) {
+                    obstacles[i].aktif = false;
+                    score += 10;
+                }
             }
         }
 
+        // Mengatur kemunculan rintangan baru
+        spawn_timer--;
+
+        if (spawn_timer <= 0) {
+            bool berhasil_spawn = false;
+
+            for (int i = 0; i < MAX_OBSTACLE; i++) {
+                if (!obstacles[i].aktif) {
+                    obstacles[i].x = max_x;
+                    obstacles[i].type = rand() % 2;
+                    obstacles[i].aktif = true;
+
+                    berhasil_spawn = true;
+                    break;
+                }
+            }
+
+            // Jeda kemunculan berikutnya secara acak
+            if (berhasil_spawn) {
+                spawn_timer = 20 + rand() % 26;
+            }
+            else {
+                spawn_timer = 5;
+            }
+        }
+
+        // Pemeriksaan tabrakan
+        int current_sy = (int)stickman_y;
+
+        for (int i = 0; i < MAX_OBSTACLE; i++) {
+            if (obstacles[i].aktif) {
+
+                int obstacle_width;
+
+                if (obstacles[i].type == 0) {
+                    obstacle_width = 5;
+                }
+                else {
+                    obstacle_width = 3;
+                }
+
+                // Memeriksa apakah posisi pemain dan rintangan bertabrakan
+                bool collision =
+                    obstacles[i].x <= stickman_x + 2 &&
+                    obstacles[i].x + obstacle_width - 1 >= stickman_x;
+
+                if (collision) {
+                    if (obstacles[i].type == 0 &&
+                        current_sy >= ground_y - 2) {
+                        game_over = true;
+                    }
+                    else if (obstacles[i].type == 1 &&
+                             !is_ducking) {
+                        game_over = true;
+                    }
+                }
+            }
+        }
+
+        // Menggambar ulang layar
         erase();
 
+        // Lantai
         attron(COLOR_PAIR(3));
+
         for (int i = 0; i < max_x; i++) {
             mvaddch(ground_y + 1, i, '=');
         }
+
         attroff(COLOR_PAIR(3));
 
+        // Menampilkan skor
         attron(COLOR_PAIR(2));
         mvprintw(2, 4, "SCORE: %d", score);
         attroff(COLOR_PAIR(2));
 
+        // Petunjuk kontrol
         attron(COLOR_PAIR(4));
-        mvprintw(2, max_x / 2 - 20, "W/SPACE: Lompat | S: Tunduk | P: Pause | Q: Keluar");
+        mvprintw(2, max_x / 2 - 20,
+                 "W/SPACE: Lompat | S: Tunduk | P: Pause | Q: Keluar");
         attroff(COLOR_PAIR(4));
 
+        // Menggambar stickman
         attron(COLOR_PAIR(1));
+
         if (is_ducking) {
             mvaddstr(ground_y - 1, stickman_x, "<o>");
             mvaddstr(ground_y, stickman_x, "/=\\");
-        } else {
+        }
+        else {
             int sy = (int)stickman_y;
+
             mvaddstr(sy - 1, stickman_x, " O ");
             mvaddstr(sy, stickman_x, "/|\\");
 
             if ((frame / 4) % 2 == 0) {
                 mvaddstr(sy + 1, stickman_x, "/ \\");
-            } else {
+            }
+            else {
                 mvaddstr(sy + 1, stickman_x, "|| ");
             }
         }
+
         attroff(COLOR_PAIR(1));
 
+        // Menggambar semua rintangan yang aktif
         attron(COLOR_PAIR(2));
-        if (obstacle_type == 0) {
-            mvaddstr(ground_y - 2, obstacle_x, "<---<");
-            mvaddstr(ground_y - 1, obstacle_x, "<---<");
-            mvaddstr(ground_y, obstacle_x, "<---<");
-        } else {
-            int bird_y = ground_y - 3;
-            if ((frame / 5) % 2 == 0) {
-                mvaddstr(bird_y, obstacle_x, "<o>");
-            } else {
-                mvaddstr(bird_y, obstacle_x, "(o)");
+
+        for (int i = 0; i < MAX_OBSTACLE; i++) {
+            if (obstacles[i].aktif) {
+
+                if (obstacles[i].type == 0) {
+                    // Rintangan darat
+                    mvaddstr(ground_y - 2, obstacles[i].x, "<---<");
+                    mvaddstr(ground_y - 1, obstacles[i].x, "<---<");
+                    mvaddstr(ground_y, obstacles[i].x, "<---<");
+                }
+                else {
+                    // Rintangan burung
+                    int bird_y = ground_y - 3;
+
+                    if ((frame / 5) % 2 == 0) {
+                        mvaddstr(bird_y, obstacles[i].x, "<o>");
+                    }
+                    else {
+                        mvaddstr(bird_y, obstacles[i].x, "(o)");
+                    }
+                }
             }
         }
+
         attroff(COLOR_PAIR(2));
 
         refresh();
+
+        // Kecepatan permainan
         int current_speed = 45000 - (score / 50) * 500;
+
         if (current_speed < 30000) {
             current_speed = 30000;
         }
 
         usleep(current_speed);
         frame++;
-        } 
-        tampilkanGameOver(score);
-        return score;
     }
+
+    tampilkanGameOver(score);
+    return score;
+}
+
 
 
     void tampilkanGameOver(int score) {
@@ -533,6 +648,7 @@ void about(){
 
 int main() {
     initscr();
+    srand(time(0));
     cbreak();
     noecho();
     keypad(stdscr, TRUE);
